@@ -7,9 +7,10 @@ A small desktop app that shows live spot prices for **gold, silver, platinum, an
 
 ## Features
 
-- Live prices for gold (Au), silver (Ag), platinum (Pt), and palladium (Pd), in USD per troy ounce
-- Auto-refresh every 1 minute, 5 minutes, 30 minutes, or 1 hour
-- Dark and light themes, switchable on the fly
+- Live prices for gold (Au), silver (Ag), platinum (Pt), and palladium (Pd), in USD
+- Show prices per troy ounce, gram, kilogram, or pound
+- Auto-refresh every 1, 5, 15 (the default), or 30 minutes, or every hour
+- A modern look: gradient background and rounded cards, in dark and light themes you can switch on the fly
 - Stays responsive while fetching prices (the network work runs in the background)
 - One file, no third-party packages
 
@@ -40,7 +41,9 @@ sudo apt install python3-tk
 
 The app asks [gold-api.com](https://gold-api.com) for each metal's price, using a free public endpoint that needs no key. Fetching happens in a background thread and hands its results to the window through a queue, so the window never freezes while it waits on the internet. Each refresh pauses briefly between requests to stay friendly to the free service.
 
-Colors, fonts, metals, and refresh options sit in clearly labeled blocks at the top of `metals.py`, so they're easy to change.
+The service always answers in USD per troy ounce; the app converts that to the unit you pick, so switching units is instant and doesn't fetch anything new. The whole window is drawn on a Tkinter canvas, which is what lets the gradient show behind everything.
+
+Colors, fonts, layout sizes, metals, units, and refresh options sit in clearly labeled blocks at the top of `metals.py`, so they're easy to change.
 
 ## Data source and disclaimer
 
@@ -57,7 +60,6 @@ Designed and directed by **HoboChocolate**, built with help from [Claude](https:
 - Remember the chosen theme and refresh interval between runs
 - Show price change since the last refresh
 - Choose a different currency
-- Price per gram or kilo, as well as per ounce
 
 ## License
 

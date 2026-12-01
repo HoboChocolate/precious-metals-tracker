@@ -7,8 +7,12 @@ A small desktop app that shows live spot prices for **gold, silver, platinum, an
 
 ## Features
 
-- Live prices for gold (Au), silver (Ag), platinum (Pt), and palladium (Pd), in USD
+- Live prices for gold (Au), silver (Ag), platinum (Pt), and palladium (Pd)
+- **19 currencies**, from US dollars to euros, pounds, yen, rupees and rand
 - Show prices per troy ounce, gram, kilogram, or pound
+- **Which way it moved:** each metal shows the change since the last reading, with an arrow, an amount and a percentage, in green or red
+- **Track your stack:** enter how many troy ounces of each metal you own, and the app shows what each pile is worth plus a running total
+- **Remembers everything** between runs: theme, currency, unit, refresh rate and your holdings
 - Auto-refresh every 1, 5, 15 (the default), or 30 minutes, or every hour
 - A modern look: gradient background and rounded cards, in dark and light themes you can switch on the fly
 - Stays responsive while fetching prices (the network work runs in the background)
@@ -37,19 +41,37 @@ If you get an error about `tkinter` on Debian, Ubuntu, or Mint, install it with:
 sudo apt install python3-tk
 ```
 
+## Using it
+
+**Holdings.** Click **Edit holdings...** and type how many **troy ounces** of each metal you own. Leave a box empty for none. Holdings are always in troy ounces, whatever you've picked in the Unit dropdown, since that's how metal is actually sold. A "Your holdings" card appears at the bottom once you own something.
+
+**Currency.** Changing the currency fetches fresh prices, because the price service does the converting. Changing the *unit* doesn't fetch anything, since that's just arithmetic on a price already in hand.
+
+**The change arrows.** These compare against the previous reading, not against yesterday's close. Your last prices are saved when you quit, so the first reading after you reopen the app shows how things moved while you were away.
+
 ## How it works
 
-The app asks [gold-api.com](https://gold-api.com) for each metal's price, using a free public endpoint that needs no key. Fetching happens in a background thread and hands its results to the window through a queue, so the window never freezes while it waits on the internet. Each refresh pauses briefly between requests to stay friendly to the free service.
+The app asks [gold-api.com](https://gold-api.com) for each metal's price, using a free public endpoint that needs no key. Adding a currency code to the URL (`/price/XAU/EUR`) makes the service return that currency, along with the sign to print in front of it. Fetching happens in a background thread and hands its results to the window through a queue, so the window never freezes while it waits on the internet. Each refresh pauses briefly between requests to stay friendly to the free service.
 
-The service always answers in USD per troy ounce; the app converts that to the unit you pick, so switching units is instant and doesn't fetch anything new. The whole window is drawn on a Tkinter canvas, which is what lets the gradient show behind everything.
+Prices always arrive per troy ounce; the app converts that to the unit you pick, so switching units is instant and doesn't fetch anything new.
 
-Colors, fonts, layout sizes, metals, units, and refresh options sit in clearly labeled blocks at the top of `metals.py`, so they're easy to change.
+The whole window is drawn on a Tkinter canvas, which is what lets the gradient show behind everything. The dropdowns and buttons are real widgets sitting on top of it.
+
+Your settings live in a small JSON file at:
+
+```
+~/.config/metals-tracker/settings.json
+```
+
+Delete it to start over with the defaults. If it's missing or damaged the app shrugs and uses the defaults, and if it can't be written the app keeps running without complaint.
+
+Colors, fonts, layout sizes, metals, units, currencies, and refresh options sit in clearly labeled blocks at the top of `metals.py`, so they're easy to change.
 
 ## Data source and disclaimer
 
 Prices come from [gold-api.com](https://gold-api.com) and are used under its [terms of service](https://gold-api.com/terms).
 
-Prices may be delayed or inaccurate. **This is not financial advice. Don't make financial decisions based on this app.**
+Prices may be delayed or inaccurate. The holdings total is a rough idea of what your metal is worth at spot, not an offer, an appraisal, or what a dealer would pay you. **This is not financial advice. Don't make financial decisions based on this app.**
 
 ## Built with
 
@@ -57,9 +79,11 @@ Designed and directed by **HoboChocolate**, built with help from [Claude](https:
 
 ## Ideas for later
 
-- Remember the chosen theme and refresh interval between runs
-- Show price change since the last refresh
-- Choose a different currency
+- Price alerts: tell me when silver crosses a number I pick
+- A small chart of the last few hours or days (the service has history and OHLC endpoints)
+- More from the same source: copper (HG), and bitcoin and ether if the mood strikes
+- Record what you paid, so the holdings card can show gain and loss, not just value
+- A phone version. Tkinter doesn't run on Android, so this means rebuilding the window in something like BeeWare's Toga; the price-fetching and conversion code would carry over as is
 
 ## License
 

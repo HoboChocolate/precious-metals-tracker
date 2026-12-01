@@ -1,4 +1,5 @@
 import json
+import os
 import queue
 import threading
 import time
@@ -15,6 +16,9 @@ from urllib.request import Request, urlopen
 # AU is that Gold?!
 # Ag it's just Silver.
 
+# Later on arrived: it remembers your settings, shows which way prices
+# moved, totals up the stack you own, and talks in 19 currencies.
+
 
 # ---- Make it Pretty
 
@@ -29,6 +33,8 @@ THEMES = {
         "card_edge": "#2f3650",    # thin outline around each card
         "text": "#e8eaf0",         # default text
         "muted": "#8b91a5",        # small, quiet text
+        "up": "#4ecb8d",           # price went up
+        "down": "#f0646a",         # price went down
         "menu_bg": "#262c3e",      # dropdown background
         "menu_hover": "#343c55",   # dropdown when hovered
         "metals": {
@@ -45,6 +51,8 @@ THEMES = {
         "card_edge": "#d3dae6",
         "text": "#1f2430",
         "muted": "#6a7185",
+        "up": "#1e8e5a",
+        "down": "#c0392b",
         "menu_bg": "#ffffff",
         "menu_hover": "#e6ebf3",
         "metals": {
@@ -63,15 +71,18 @@ FONT_BADGE = ("Arial", 12, "bold")    # the "Au" inside the colored circle
 FONT_NAME = ("Arial", 14, "bold")
 FONT_PRICE = ("Arial", 20, "bold")
 FONT_SMALL = ("Arial", 10)
+FONT_TINY = ("Arial", 9)              # the "you own this much" line
 FONT_LABEL = ("Arial", 8, "bold")     # tiny captions above the dropdowns
 FONT_MENU = ("Arial", 12)             # dropdown menus
 
 # ---- Layout (pixels) ----
 PAD = 20              # space between the window edge and the cards
-CARD_HEIGHT = 70
-CARD_GAP = 10         # space between cards
+CARD_HEIGHT = 82
+CARD_GAP = 8          # space between cards
 CARD_RADIUS = 14      # how round the card corners are
-CARDS_TOP = 100       # where the first card starts
+CARDS_TOP = 96        # where the first card starts
+TOTAL_HEIGHT = 54     # the "Your holdings" card at the bottom
+SETTINGS_ROW = 52     # height of one row of dropdowns
 
 # short symbol, full name, symbol used to ask for the price
 METALS = [
@@ -92,7 +103,7 @@ INTERVALS = {
 DEFAULT_INTERVAL = "15 minutes"
 
 # Weight units: label -> how many grams are in one of them.
-# The price service always answers in USD per troy ounce, and we convert.
+# The price service always answers per troy ounce, and we convert.
 GRAMS_PER_TROY_OUNCE = 31.1034768
 UNITS = {
     "Troy ounce": GRAMS_PER_TROY_OUNCE,
@@ -102,35 +113,123 @@ UNITS = {
 }
 DEFAULT_UNIT = "Troy ounce"
 
+# Currencies the price service can answer in: code -> the sign to show.
+# Unlike units, changing this means asking the service again, because it
+# does the converting on its end.
+CURRENCIES = {
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "JPY": "¥",
+    "CAD": "CA$",
+    "AUD": "A$",
+    "CHF": "Fr",
+    "CNY": "¥",
+    "HKD": "HK$",
+    "SGD": "S$",
+    "SEK": "kr",
+    "NOK": "kr",
+    "DKK": "kr",
+    "NZD": "NZ$",
+    "MXN": "$",
+    "INR": "₹",
+    "BRL": "R$",
+    "ZAR": "R",
+    "KRW": "₩",
+}
+DEFAULT_CURRENCY = "USD"
+
+# Settings live here, in the usual spot for Linux config files.
+SETTINGS_PATH = os.path.expanduser("~/.config/metals-tracker/settings.json")
+
 result_queue = queue.Queue()  # the "mailbox" the worker drops results into
 refresh_id = None             # remembers the pending timer so we can cancel it
 is_fetching = False           # True while the worker is busy
 prices = {}                   # latest price per troy ounce, or None if it failed
+previous_prices = {}          # the reading before this one, for the arrows
+price_currency = DEFAULT_CURRENCY   # what currency `prices` is actually in
+currency_sign = "$"           # the sign to put in front of an amount
+holdings = {}                 # symbol -> troy ounces you own
 last_updated = ""             # text shown at the bottom of the window
 redraw_id = None              # pending redraw while the window is being resized
+
+
+# ---- Remembering things between runs
+
+
+def load_settings():
+    """Read the saved settings. A missing or damaged file just means defaults."""
+    try:
+        with open(SETTINGS_PATH) as settings_file:
+            return json.load(settings_file)
+    except Exception:
+        return {}
+
+
+def save_settings(*args):
+    """Write everything worth remembering. Called whenever something changes."""
+    data = {
+        "theme": theme_choice.get(),
+        "interval": interval_choice.get(),
+        "unit": unit_choice.get(),
+        "currency": currency_choice.get(),
+        "holdings": holdings,
+        "last_prices": prices,
+        "last_prices_currency": price_currency,
+    }
+    try:
+        os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
+        with open(SETTINGS_PATH, "w") as settings_file:
+            json.dump(data, settings_file, indent=2)
+    except Exception:
+        pass  # not being able to save settings is no reason to stop
+
+
+def saved_choice(saved, key, choices, default):
+    """Use a saved setting only if it's still one of the real choices."""
+    value = saved.get(key)
+    return value if value in choices else default
 
 
 # ---- Do Some Work
 
 
-def get_price(symbol):
-    """Ask gold-api.com for one metal's price in USD per troy ounce."""
-    url = f"https://api.gold-api.com/price/{symbol}"
+def get_price(symbol, currency):
+    """Ask gold-api.com for one metal's price, per troy ounce, in `currency`."""
+    url = f"https://api.gold-api.com/price/{symbol}/{currency}"
     request = Request(url, headers={"User-Agent": "metals-tracker"})
     with urlopen(request, timeout=10) as response:
-        return json.load(response)["price"]
+        answer = json.load(response)
+    return answer["price"], answer.get("currencySymbol")
 
 
-def fetch_all():
+def fetch_all(currency):
     """WORKER: runs in the background. Never touches the window."""
     results = {}
+    sign = None
     for short, name, symbol in METALS:
         try:
-            results[symbol] = get_price(symbol)
+            results[symbol], sign_from_service = get_price(symbol, currency)
+            sign = sign_from_service or sign
         except Exception:
             results[symbol] = None
         time.sleep(0.5)  # be polite: no more than ~2 requests per second
-    result_queue.put(results)
+    result_queue.put((currency, sign, results))
+
+
+def in_chosen_unit(troy_ounce_price):
+    """Convert a per-troy-ounce price into the unit picked in the dropdown."""
+    return troy_ounce_price / GRAMS_PER_TROY_OUNCE * UNITS[unit_choice.get()]
+
+
+def money(amount):
+    """Format an amount with the current currency's sign."""
+    return f"{currency_sign}{amount:,.2f}"
+
+
+def trim(number):
+    """Show 10 instead of 10.0000, but keep 12.5 as 12.5."""
+    return f"{number:,.4f}".rstrip("0").rstrip(".")
 
 
 def price_text(symbol):
@@ -139,9 +238,48 @@ def price_text(symbol):
         return "loading..."
     if prices[symbol] is None:
         return "unavailable"
-    grams = UNITS[unit_choice.get()]
-    price = prices[symbol] / GRAMS_PER_TROY_OUNCE * grams
-    return f"${price:,.2f}"
+    return money(in_chosen_unit(prices[symbol]))
+
+
+def change_text(symbol):
+    """How far this metal moved since the reading before this one."""
+    now = prices.get(symbol)
+    before = previous_prices.get(symbol)
+    if now is None or before is None or before == 0:
+        return "", "muted"
+    difference = now - before
+    percent = difference / before * 100
+    if abs(percent) < 0.005:
+        return "no change", "muted"
+    arrow = "▲" if difference > 0 else "▼"
+    sign = "+" if difference > 0 else "-"
+    amount = money(abs(in_chosen_unit(difference)))
+    mood = "up" if difference > 0 else "down"
+    return f"{arrow} {amount}  ({sign}{abs(percent):.2f}%)", mood
+
+
+def holding_value(symbol):
+    """What your stack of this metal is worth, or None if you own none."""
+    ounces = holdings.get(symbol)
+    price = prices.get(symbol)
+    if not ounces or price is None:
+        return None
+    return ounces * price  # holdings are kept in troy ounces, same as the price
+
+
+def total_value():
+    """Everything you own, added up."""
+    total = 0
+    for short, name, symbol in METALS:
+        value = holding_value(symbol)
+        if value is not None:
+            total += value
+    return total
+
+
+def any_holdings():
+    """True if you've told the app you own anything at all."""
+    return any(holdings.get(symbol) for short, name, symbol in METALS)
 
 
 def refresh():
@@ -152,33 +290,66 @@ def refresh():
     is_fetching = True
     last_updated = "Updating..."
     draw()
-    threading.Thread(target=fetch_all, daemon=True).start()
+    threading.Thread(target=fetch_all, args=(currency_choice.get(),),
+                     daemon=True).start()
     window.after(100, check_results)
 
 
 def check_results():
-    """Check the mailbox. If results arrived, show them and schedule the next refresh."""
-    global is_fetching, refresh_id, last_updated
+    """Check the mailbox. If results arrived, show them and set the next timer."""
+    global is_fetching, refresh_id, last_updated, price_currency, currency_sign
     try:
-        results = result_queue.get_nowait()
+        currency, sign, results = result_queue.get_nowait()
     except queue.Empty:
         window.after(100, check_results)
         return
 
+    is_fetching = False
+
+    if currency != currency_choice.get():
+        refresh()  # the currency changed mid-fetch, so these prices are no use
+        return
+
+    # Remember what we had before, so the arrows have something to compare to
+    for symbol, price in results.items():
+        if price is not None and prices.get(symbol) is not None:
+            previous_prices[symbol] = prices[symbol]
+
+    price_currency = currency
+    currency_sign = sign or CURRENCIES.get(currency, "")
     prices.update(results)
     last_updated = "Last updated: " + time.strftime("%I:%M:%S %p %Z")
     draw()
+    save_settings()
 
-    is_fetching = False
     seconds = INTERVALS[interval_choice.get()]
     refresh_id = window.after(seconds * 1000, refresh)
 
 
 def on_interval_change(*args):
     """When the refresh dropdown changes, cancel the old timer and refresh now."""
+    save_settings()
     if refresh_id is not None:
         window.after_cancel(refresh_id)
     refresh()
+
+
+def on_currency_change(*args):
+    """The service does the converting, so a new currency means a new fetch."""
+    global currency_sign
+    currency_sign = CURRENCIES.get(currency_choice.get(), "")
+    prices.clear()           # old prices are in the old currency
+    previous_prices.clear()  # and so is anything we'd compare them to
+    save_settings()
+    if refresh_id is not None:
+        window.after_cancel(refresh_id)
+    refresh()
+
+
+def redraw_and_save(*args):
+    """For the unit and theme dropdowns: nothing to fetch, just redraw."""
+    draw()
+    save_settings()
 
 
 def on_resize(event):
@@ -187,6 +358,81 @@ def on_resize(event):
     if redraw_id is not None:
         window.after_cancel(redraw_id)
     redraw_id = window.after(50, draw)
+
+
+def on_close():
+    """Save one last time on the way out."""
+    save_settings()
+    window.destroy()
+
+
+# ---- The holdings window
+
+
+def open_holdings_window():
+    """A little window for typing in how much of each metal you own."""
+    t = THEMES[theme_choice.get()]
+    dialog = tk.Toplevel(window)
+    dialog.title("Your holdings")
+    dialog.configure(bg=t["card"])
+    dialog.resizable(False, False)
+    dialog.transient(window)   # keep it on top of the main window
+    dialog.grab_set()          # and don't let the main window be clicked
+
+    tk.Label(dialog, text="How many troy ounces do you own?", font=FONT_NAME,
+             bg=t["card"], fg=t["text"]).grid(row=0, column=0, columnspan=2,
+                                              padx=24, pady=(18, 14))
+
+    boxes = {}
+    for row, (short, name, symbol) in enumerate(METALS, start=1):
+        tk.Label(dialog, text=name, font=FONT_SMALL, bg=t["card"], fg=t["text"],
+                 anchor="w", width=10).grid(row=row, column=0, padx=(24, 8),
+                                            pady=5, sticky="w")
+        box = tk.Entry(dialog, font=FONT_MENU, width=12, justify="right",
+                       bg=t["menu_bg"], fg=t["text"], insertbackground=t["text"],
+                       relief="flat", highlightthickness=1,
+                       highlightbackground=t["card_edge"],
+                       highlightcolor=t["metals"][symbol])
+        owned = holdings.get(symbol)
+        if owned:
+            box.insert(0, trim(owned))
+        box.grid(row=row, column=1, padx=(0, 24), pady=5)
+        boxes[symbol] = box
+
+    tk.Label(dialog, text="Leave a box empty for none.", font=FONT_LABEL,
+             bg=t["card"], fg=t["muted"]).grid(row=len(METALS) + 1, column=0,
+                                               columnspan=2, pady=(12, 0))
+
+    def save_and_close(*args):
+        for symbol, box in boxes.items():
+            try:
+                ounces = float(box.get().replace(",", "").strip())
+            except ValueError:
+                ounces = 0            # anything that isn't a number counts as none
+            if ounces > 0:
+                holdings[symbol] = ounces
+            else:
+                holdings.pop(symbol, None)
+        save_settings()
+        dialog.destroy()
+        draw()
+
+    buttons = tk.Frame(dialog, bg=t["card"])
+    buttons.grid(row=len(METALS) + 2, column=0, columnspan=2, pady=18)
+    tk.Button(buttons, text="Save", font=FONT_MENU, relief="flat", width=8,
+              bd=0, highlightthickness=0, bg=t["menu_hover"], fg=t["text"],
+              activebackground=t["menu_bg"], activeforeground=t["text"],
+              command=save_and_close).pack(side="left", padx=6)
+    tk.Button(buttons, text="Cancel", font=FONT_MENU, relief="flat", width=8,
+              bd=0, highlightthickness=0, bg=t["menu_bg"], fg=t["muted"],
+              activebackground=t["menu_hover"], activeforeground=t["text"],
+              command=dialog.destroy).pack(side="left", padx=6)
+
+    first_box = boxes[METALS[0][2]]
+    first_box.focus_set()
+    first_box.selection_range(0, "end")
+    dialog.bind("<Return>", save_and_close)
+    dialog.bind("<Escape>", lambda event: dialog.destroy())
 
 
 # ---- Drawing helpers
@@ -218,7 +464,7 @@ def draw_rounded_rect(x1, y1, x2, y2, radius, fill, outline):
 
 
 def draw_card(top, short, name, symbol, t):
-    """One metal: a rounded card with a colored badge, the name, and the price."""
+    """One metal: a rounded card with a badge, the price, and how it moved."""
     width = canvas.winfo_width()
     color = t["metals"][symbol]
     middle = top + CARD_HEIGHT / 2
@@ -232,32 +478,58 @@ def draw_card(top, short, name, symbol, t):
                        fill=color, outline="")
     canvas.create_text(badge_x, middle, text=short, font=FONT_BADGE, fill=t["card"])
 
-    canvas.create_text(badge_x + 34, middle, text=name, font=FONT_NAME,
+    # Left: the metal's name, with the change since last check underneath
+    canvas.create_text(badge_x + 34, middle - 12, text=name, font=FONT_NAME,
                        fill=t["text"], anchor="w")
+    moved, mood = change_text(symbol)
+    if moved:
+        canvas.create_text(badge_x + 34, middle + 12, text=moved,
+                           font=FONT_SMALL, fill=t[mood], anchor="w")
 
-    # Price on the right, with the unit underneath in small text
+    # Right: price, the unit, and what your own stack of it is worth
     right = width - PAD - 18
-    canvas.create_text(right, middle - 7, text=price_text(symbol), font=FONT_PRICE,
-                       fill=color, anchor="e")
-    canvas.create_text(right, middle + 17, text="per " + unit_choice.get().lower(),
+    canvas.create_text(right, middle - 16, text=price_text(symbol),
+                       font=FONT_PRICE, fill=color, anchor="e")
+    canvas.create_text(right, middle + 6, text="per " + unit_choice.get().lower(),
                        font=FONT_SMALL, fill=t["muted"], anchor="e")
+    value = holding_value(symbol)
+    if value is not None:
+        canvas.create_text(right, middle + 25, font=FONT_TINY, anchor="e",
+                           fill=t["text"],
+                           text=f"{trim(holdings[symbol])} ozt = {money(value)}")
+
+
+def draw_total(top, t):
+    """A card at the bottom with everything you own added up."""
+    width = canvas.winfo_width()
+    middle = top + TOTAL_HEIGHT / 2
+    draw_rounded_rect(PAD, top, width - PAD, top + TOTAL_HEIGHT,
+                      CARD_RADIUS, t["card"], t["card_edge"])
+    canvas.create_text(PAD + 18, middle, text="Your holdings", font=FONT_NAME,
+                       fill=t["text"], anchor="w")
+    canvas.create_text(width - PAD - 18, middle, text=money(total_value()),
+                       font=FONT_PRICE, fill=t["text"], anchor="e")
 
 
 def draw_settings(top, t):
-    """Three dropdowns side by side, each with a tiny caption above it."""
+    """Four dropdowns in two rows, each with a tiny caption above it."""
     width = canvas.winfo_width()
-    column = (width - 2 * PAD) / 3
+    column = (width - 2 * PAD) / 2
     pairs = [("REFRESH", interval_dropdown), ("UNIT", unit_dropdown),
-             ("THEME", theme_dropdown)]
+             ("CURRENCY", currency_dropdown), ("THEME", theme_dropdown)]
     for i, (caption, dropdown) in enumerate(pairs):
-        x = PAD + column * i + column / 2
-        canvas.create_text(x, top, text=caption, font=FONT_LABEL, fill=t["muted"])
-        canvas.create_window(x, top + 22, window=dropdown)
+        x = PAD + column * (i % 2) + column / 2
+        y = top + (i // 2) * SETTINGS_ROW
+        canvas.create_text(x, y, text=caption, font=FONT_LABEL, fill=t["muted"])
+        canvas.create_window(x, y + 22, window=dropdown)
+    canvas.create_window(width / 2, top + 2 * SETTINGS_ROW + 4,
+                         window=holdings_button)
 
 
-def style_dropdowns(t):
-    """Dropdowns are real widgets, not drawings, so they get colored here."""
-    for dropdown in (interval_dropdown, unit_dropdown, theme_dropdown):
+def style_widgets(t):
+    """Dropdowns and the button are real widgets, not drawings, so color them here."""
+    for dropdown in (interval_dropdown, unit_dropdown,
+                     currency_dropdown, theme_dropdown):
         dropdown.configure(
             bg=t["menu_bg"], fg=t["text"],
             activebackground=t["menu_hover"], activeforeground=t["text"],
@@ -266,6 +538,10 @@ def style_dropdowns(t):
             bg=t["menu_bg"], fg=t["text"],
             activebackground=t["menu_hover"], activeforeground=t["text"],
         )
+    holdings_button.configure(
+        bg=t["menu_bg"], fg=t["text"],
+        activebackground=t["menu_hover"], activeforeground=t["text"],
+    )
 
 
 def draw(*args):
@@ -277,19 +553,25 @@ def draw(*args):
 
     draw_gradient(width, height, t["bg_top"], t["bg_bottom"])
 
-    canvas.create_text(width / 2, 38, text="Precious Metals",
+    canvas.create_text(width / 2, 36, text="Precious Metals",
                        font=FONT_TITLE, fill=t["text"])
-    canvas.create_text(width / 2, 66, font=FONT_SUBTITLE, fill=t["muted"],
-                       text="Live spot prices in USD per " + unit_choice.get().lower())
+    canvas.create_text(width / 2, 64, font=FONT_SUBTITLE, fill=t["muted"],
+                       text=f"Live spot prices in {currency_choice.get()} per "
+                            f"{unit_choice.get().lower()}")
 
-    for i, (short, name, symbol) in enumerate(METALS):
-        draw_card(CARDS_TOP + i * (CARD_HEIGHT + CARD_GAP), short, name, symbol, t)
+    y = CARDS_TOP
+    for short, name, symbol in METALS:
+        draw_card(y, short, name, symbol, t)
+        y += CARD_HEIGHT + CARD_GAP
 
-    settings_top = CARDS_TOP + len(METALS) * (CARD_HEIGHT + CARD_GAP) + 14
-    draw_settings(settings_top, t)
-    style_dropdowns(t)
+    if any_holdings():
+        draw_total(y, t)
+        y += TOTAL_HEIGHT + CARD_GAP
 
-    canvas.create_text(width / 2, height - 20, text=last_updated,
+    draw_settings(y + 12, t)
+    style_widgets(t)
+
+    canvas.create_text(width / 2, height - 18, text=last_updated,
                        font=FONT_SMALL, fill=t["muted"])
 
 
@@ -305,14 +587,38 @@ def make_dropdown(variable, choices):
 # ---- Meat and Potatoes
 
 # ---- Build the window ----
+settings = load_settings()
+
 window = tk.Tk()
 window.title("Precious Metals Prices")
-window.geometry("500x540")
-window.minsize(480, 520)
+window.geometry("520x700")
+window.minsize(500, 680)
 
-theme_choice = tk.StringVar(value="Dark")
-interval_choice = tk.StringVar(value=DEFAULT_INTERVAL)
-unit_choice = tk.StringVar(value=DEFAULT_UNIT)
+theme_choice = tk.StringVar(value=saved_choice(settings, "theme", THEMES, "Dark"))
+interval_choice = tk.StringVar(
+    value=saved_choice(settings, "interval", INTERVALS, DEFAULT_INTERVAL))
+unit_choice = tk.StringVar(
+    value=saved_choice(settings, "unit", UNITS, DEFAULT_UNIT))
+currency_choice = tk.StringVar(
+    value=saved_choice(settings, "currency", CURRENCIES, DEFAULT_CURRENCY))
+
+price_currency = currency_choice.get()
+currency_sign = CURRENCIES.get(price_currency, "$")
+
+# How much of each metal you own, in troy ounces
+for saved_symbol, saved_ounces in (settings.get("holdings") or {}).items():
+    try:
+        saved_ounces = float(saved_ounces)
+    except (TypeError, ValueError):
+        continue
+    if saved_ounces > 0:
+        holdings[saved_symbol] = saved_ounces
+
+# Last run's prices, so the very first reading has something to compare to
+if settings.get("last_prices_currency") == price_currency:
+    for saved_symbol, saved_price in (settings.get("last_prices") or {}).items():
+        if saved_price is not None:
+            previous_prices[saved_symbol] = saved_price
 
 # Everything is drawn on this canvas, so the gradient can show behind it all
 canvas = tk.Canvas(window, highlightthickness=0, bd=0)
@@ -320,15 +626,22 @@ canvas.pack(fill="both", expand=True)
 
 interval_dropdown = make_dropdown(interval_choice, INTERVALS.keys())
 unit_dropdown = make_dropdown(unit_choice, UNITS.keys())
+currency_dropdown = make_dropdown(currency_choice, CURRENCIES.keys())
 theme_dropdown = make_dropdown(theme_choice, THEMES.keys())
+
+holdings_button = tk.Button(window, text="Edit holdings...", font=FONT_MENU,
+                            relief="flat", bd=0, highlightthickness=0,
+                            padx=14, pady=4, command=open_holdings_window)
 
 # Hook up the dropdowns and resizing, then start
 interval_choice.trace_add("write", on_interval_change)
-unit_choice.trace_add("write", draw)    # no new fetch needed, just convert
-theme_choice.trace_add("write", draw)
+unit_choice.trace_add("write", redraw_and_save)      # no new fetch, just convert
+currency_choice.trace_add("write", on_currency_change)  # this one needs a fetch
+theme_choice.trace_add("write", redraw_and_save)
 canvas.bind("<Configure>", on_resize)
+window.protocol("WM_DELETE_WINDOW", on_close)
 
 window.after(100, refresh)  # first fetch, just after the window appears
 window.mainloop()
 
-# HoboChocolate (R. Johnson)/Claude 11/2026
+# HoboChocolate (R. Johnson)/Claude 12/2026

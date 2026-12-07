@@ -11,13 +11,14 @@ A small desktop app that shows live spot prices for **gold, silver, platinum, an
 
 - Live prices for gold (Au), silver (Ag), platinum (Pt), and palladium (Pd)
 - **19 currencies**, from US dollars to euros, pounds, yen, rupees and rand
-- Show prices per troy ounce, gram, kilogram, or pound
+- Show prices per troy ounce, gram, kilogram, or pound — or, strictly for daydreaming, by the **ton**
 - **Which way it moved:** each metal shows the change since the last reading, with an arrow, an amount and a percentage, in green or red
 - **Track your stack:** enter how many troy ounces of each metal you own, and the app shows what each pile is worth plus a running total
 - **Remembers everything** between runs: theme, currency, unit, refresh rate and your holdings
 - Auto-refresh every 1, 5, 15 (the default), or 30 minutes, or every hour
 - A modern look: gradient background and rounded cards, in dark and light themes you can switch on the fly
 - Stays responsive while fetching prices (the network work runs in the background)
+- Picks the nicest font your system has, so it doesn't look like a 1995 dialog box
 - One file, no third-party packages
 
 ## Requirements
@@ -47,6 +48,8 @@ sudo apt install python3-tk
 
 **Holdings.** Click **Edit holdings...** and type how many **troy ounces** of each metal you own. Leave a box empty for none. Holdings are always in troy ounces, whatever you've picked in the Unit dropdown, since that's how metal is actually sold. A "Your holdings" card appears at the bottom once you own something.
 
+**The ton.** A ton here is the American short ton, 2,000 pounds, which works out to 29,166.67 troy ounces. It is not a useful unit for buying precious metals. It is a very good unit for finding out that a ton of gold costs about as much as a decent apartment building.
+
 **Currency.** Changing the currency fetches fresh prices, because the price service does the converting. Changing the *unit* doesn't fetch anything, since that's just arithmetic on a price already in hand.
 
 **The change arrows.** These compare against the previous reading, not against yesterday's close. Your last prices are saved when you quit, so the first reading after you reopen the app shows how things moved while you were away.
@@ -57,7 +60,9 @@ The app asks [gold-api.com](https://gold-api.com) for each metal's price, using 
 
 Prices always arrive per troy ounce; the app converts that to the unit you pick, so switching units is instant and doesn't fetch anything new.
 
-The whole window is drawn on a Tkinter canvas, which is what lets the gradient show behind everything. The dropdowns and buttons are real widgets sitting on top of it.
+The whole window is drawn on a Tkinter canvas, which is what lets the gradient show behind everything. The dropdowns and buttons are real widgets sitting on top of it, each one sitting on a rounded "pill" drawn on the canvas behind it, so their square corners never show. Each pill is measured from the widget it sits behind rather than guessed at, so the layout still holds together if your system draws text bigger or smaller than mine does.
+
+Tkinter can't fall back from one font to another the way a web page can, so on startup the app asks your system which fonts it has and takes the first one it recognises from a short list. Mint always has DejaVu Sans, so it always lands somewhere.
 
 Your settings live in a small JSON file at:
 
@@ -67,7 +72,7 @@ Your settings live in a small JSON file at:
 
 Delete it to start over with the defaults. If it's missing or damaged the app shrugs and uses the defaults, and if it can't be written the app keeps running without complaint.
 
-Colors, fonts, layout sizes, metals, units, currencies, and refresh options sit in clearly labeled blocks at the top of `metals.py`, so they're easy to change.
+Colors, fonts, layout sizes and spacing, metals, units, currencies, and refresh options all sit in clearly labeled blocks at the top of `metals.py`, so they're easy to change.
 
 ## Data source and disclaimer
 

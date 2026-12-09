@@ -90,35 +90,86 @@ def choose_fonts():
     installed = set(tkfont.families())
     family = next((name for name in FONT_CHOICES if name in installed),
                   "TkDefaultFont")
-    FONT_TITLE = (family, 23, "bold")     # "Precious Metals" at the top
-    FONT_SUBTITLE = (family, 10)          # the line under it
-    FONT_BADGE = (family, 12, "bold")     # the "Au" inside the colored circle
-    FONT_NAME = (family, 14, "bold")      # Gold, Silver, Platinum, Palladium
-    FONT_PRICE = (family, 21, "bold")     # the big number
-    FONT_PRICE_LONG = (family, 15, "bold")  # ...when the big number is huge
-    FONT_SMALL = (family, 10)             # "per troy ounce", the change line
-    FONT_TINY = (family, 9)               # the "you own this much" line
-    FONT_LABEL = (family, 8, "bold")      # REFRESH, UNIT, CURRENCY, THEME
-    FONT_DROPDOWN = (family, 12, "bold")  # on the dropdowns and the button
-    FONT_MENU = (family, 11)              # the list that drops down
+    FONT_TITLE = (family, scaled(23, 11), "bold")   # at the top
+    FONT_SUBTITLE = (family, scaled(10, 7))         # the line under it
+    FONT_BADGE = (family, scaled(12, 7), "bold")    # "Au" in the circle
+    FONT_NAME = (family, scaled(14, 8), "bold")     # Gold, Silver, ...
+    FONT_PRICE = (family, scaled(21, 10), "bold")   # the big number
+    FONT_PRICE_LONG = (family, scaled(15, 8), "bold")  # ...when it is huge
+    FONT_SMALL = (family, scaled(10, 7))   # "per troy ounce", the change
+    FONT_TINY = (family, scaled(9, 7))     # the "you own this much" line
+    FONT_LABEL = (family, scaled(8, 6), "bold")     # REFRESH, UNIT, ...
+    FONT_DROPDOWN = (family, scaled(12, 8), "bold")  # dropdowns, button
+    FONT_MENU = (family, scaled(11, 7))    # the list that drops down
     return family
 
 
+# ---- Fitting the window to the screen ----
+# The window is laid out at 540 x 785. That is taller than some laptop
+# screens, and a window taller than the desktop puts its own bottom edge
+# out of reach, where no amount of dragging will get it back. So the
+# screen is measured first, and every size below - the fonts as well as
+# the spacing - goes through scaled(). One number sets the whole thing.
+DESIGN_WIDTH, DESIGN_HEIGHT = 540, 785
+SCREEN_MARGIN_W = 60       # left for the desktop's own edges
+SCREEN_MARGIN_H = 110      # left for the panel and the title bar
+SMALLEST_SCALE = 0.6       # past this it would be too small to read
+
+
+def screen_size():
+    """How big the screen is, in pixels.
+
+    The real window does not exist yet, so this makes one of its own,
+    never shows it, asks it, and throws it away.
+    """
+    probe = tk.Tk()
+    probe.withdraw()
+    size = (probe.winfo_screenwidth(), probe.winfo_screenheight())
+    probe.destroy()
+    return size
+
+
+def pick_scale():
+    """How much of the full-size design this screen has room for.
+
+    1.0 is the full size and 0.8 is four fifths of it. Never more than
+    1.0: a roomy screen gets the design exactly as it was drawn.
+    """
+    try:
+        screen_w, screen_h = screen_size()
+    except tk.TclError:
+        return 1.0        # no screen to ask, as under a test
+    across = (screen_w - SCREEN_MARGIN_W) / DESIGN_WIDTH
+    down = (screen_h - SCREEN_MARGIN_H) / DESIGN_HEIGHT
+    return max(SMALLEST_SCALE, min(1.0, across, down))
+
+
+SCALE = pick_scale()
+
+
+def scaled(pixels, least=1):
+    """A measurement from the full-size design, shrunk to this screen."""
+    return max(least, round(pixels * SCALE))
+
+
+WINDOW_WIDTH = scaled(DESIGN_WIDTH)
+WINDOW_HEIGHT = scaled(DESIGN_HEIGHT)
+
 # ---- Layout (pixels) ----
-PAD = 20              # space between the window edge and the cards
-CARD_HEIGHT = 82
-CARD_GAP = 8          # space between cards
-CARD_RADIUS = 14      # how round the card corners are
-CARDS_TOP = 96        # where the first card starts
-TOTAL_HEIGHT = 54     # the "Your holdings" card at the bottom
-SETTINGS_GAP = 26     # space above the first row of captions
-CAPTION_GAP = 15      # from a caption down to the TOP of its pill, so they
-                      # can never overlap however big the font gets
-ROW_GAP = 22          # from one row's pills down to the next row's captions
-BUTTON_GAP = 30       # from the last pills down to the button's pill
-PILL_PAD_X = 8        # how far the pill sticks out past the widget
-PILL_PAD_Y = 5
-PILL_RADIUS = 12
+PAD = scaled(20)      # space between the window edge and the cards
+CARD_HEIGHT = scaled(82)
+CARD_GAP = scaled(8)  # space between cards
+CARD_RADIUS = scaled(14)   # how round the card corners are
+CARDS_TOP = scaled(96)     # where the first card starts
+TOTAL_HEIGHT = scaled(54)  # the "Your holdings" card at the bottom
+SETTINGS_GAP = scaled(26)  # space above the first row of captions
+CAPTION_GAP = scaled(15)   # from a caption down to the TOP of its pill, so
+                      # they can never overlap however big the font gets
+ROW_GAP = scaled(22)  # from one row's pills down to the next row's captions
+BUTTON_GAP = scaled(30)    # from the last pills down to the button's pill
+PILL_PAD_X = scaled(8)     # how far the pill sticks out past the widget
+PILL_PAD_Y = scaled(5)
+PILL_RADIUS = scaled(12)
 CARD_BORDER = 2       # thickness of the silver edge on the cards
 PILL_BORDER = 2       # thickness of the gold edge on the dropdowns
 
@@ -586,29 +637,34 @@ def draw_card(top, short, name, symbol, t):
                       CARD_RADIUS, t["card"], t["card_border"], CARD_BORDER)
 
     # Colored circle with the chemical symbol inside
-    badge_x = PAD + 36
-    canvas.create_oval(badge_x - 20, middle - 20, badge_x + 20, middle + 20,
+    badge_x = PAD + scaled(36)
+    radius = scaled(20)
+    canvas.create_oval(badge_x - radius, middle - radius,
+                       badge_x + radius, middle + radius,
                        fill=color, outline="")
     canvas.create_text(badge_x, middle, text=short, font=FONT_BADGE, fill=t["card"])
 
     # Left: the metal's name, with the change since last check underneath
-    canvas.create_text(badge_x + 34, middle - 12, text=name, font=FONT_NAME,
-                       fill=t["text"], anchor="w")
+    canvas.create_text(badge_x + scaled(34), middle - scaled(12), text=name,
+                       font=FONT_NAME, fill=t["text"], anchor="w")
     moved, mood = change_text(symbol)
     if moved:
-        canvas.create_text(badge_x + 34, middle + 12, text=moved,
-                           font=FONT_SMALL, fill=t[mood], anchor="w")
+        canvas.create_text(badge_x + scaled(34), middle + scaled(12),
+                           text=moved, font=FONT_SMALL, fill=t[mood],
+                           anchor="w")
 
     # Right: price, the unit, and what your own stack of it is worth
-    right = width - PAD - 18
+    right = width - PAD - scaled(18)
     shown = price_text(symbol)
-    canvas.create_text(right, middle - 16, text=shown,
+    canvas.create_text(right, middle - scaled(16), text=shown,
                        font=price_font(shown), fill=color, anchor="e")
-    canvas.create_text(right, middle + 6, text="per " + unit_choice.get().lower(),
+    canvas.create_text(right, middle + scaled(6),
+                       text="per " + unit_choice.get().lower(),
                        font=FONT_SMALL, fill=t["muted"], anchor="e")
     value = holding_value(symbol)
     if value is not None:
-        canvas.create_text(right, middle + 25, font=FONT_TINY, anchor="e",
+        canvas.create_text(right, middle + scaled(25), font=FONT_TINY,
+                           anchor="e",
                            fill=t["text"],
                            text=f"{trim(holdings[symbol])} ozt = {money(value)}")
 
@@ -619,10 +675,10 @@ def draw_total(top, t):
     middle = top + TOTAL_HEIGHT / 2
     draw_rounded_rect(PAD, top, width - PAD, top + TOTAL_HEIGHT,
                       CARD_RADIUS, t["card"], t["card_border"], CARD_BORDER)
-    canvas.create_text(PAD + 18, middle, text="Your holdings", font=FONT_NAME,
-                       fill=t["text"], anchor="w")
+    canvas.create_text(PAD + scaled(18), middle, text="Your holdings",
+                       font=FONT_NAME, fill=t["text"], anchor="w")
     shown = money(total_value())
-    canvas.create_text(width - PAD - 18, middle, text=shown,
+    canvas.create_text(width - PAD - scaled(18), middle, text=shown,
                        font=price_font(shown), fill=t["text"], anchor="e")
 
 
@@ -679,9 +735,10 @@ def draw(*args):
 
     draw_gradient(width, height, t["bg_top"], t["bg_bottom"])
 
-    canvas.create_text(width / 2, 38, text="Precious Metals",
+    canvas.create_text(width / 2, scaled(38), text="Precious Metals",
                        font=FONT_TITLE, fill=t["text"])
-    canvas.create_text(width / 2, 66, font=FONT_SUBTITLE, fill=t["muted"],
+    canvas.create_text(width / 2, scaled(66), font=FONT_SUBTITLE,
+                       fill=t["muted"],
                        text=f"Live spot prices in {currency_choice.get()} per "
                             f"{unit_choice.get().lower()}")
 
@@ -697,7 +754,7 @@ def draw(*args):
     style_widgets(t)          # pills are measured from the widgets, so size them first
     draw_settings(y + SETTINGS_GAP, t)
 
-    canvas.create_text(width / 2, height - 18, text=last_updated,
+    canvas.create_text(width / 2, height - scaled(18), text=last_updated,
                        font=FONT_SMALL, fill=t["muted"])
 
 
@@ -741,8 +798,10 @@ settings = load_settings()
 
 window = tk.Tk()
 window.title("Precious Metals Prices")
-window.geometry("540x785")
-window.minsize(520, 760)
+window.geometry("%dx%d" % (WINDOW_WIDTH, WINDOW_HEIGHT))
+# The smallest the window may be made: in proportion to the screen, so it
+# can always be shrunk far enough to fit on it.
+window.minsize(scaled(520), scaled(760))
 
 ui_font = choose_fonts()   # needs the window to exist before it can ask
 

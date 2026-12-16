@@ -19,6 +19,7 @@ A small desktop app that shows live spot prices for **gold, silver, platinum, an
 - A modern look: gradient background and rounded cards, in dark and light themes you can switch on the fly
 - Stays responsive while fetching prices (the network work runs in the background)
 - Picks the nicest font your system has, so it doesn't look like a 1995 dialog box
+- A launcher and an icon, so it lives in the applications menu like anything else
 - One file, no third-party packages
 
 ## Requirements
@@ -43,6 +44,27 @@ If you get an error about `tkinter` on Debian, Ubuntu, or Mint, install it with:
 ```
 sudo apt install python3-tk
 ```
+
+## Putting it in the menu
+
+A launcher and an icon come with it. From the folder you keep the app in:
+
+```
+bash install.sh
+```
+
+That puts **Metals Tracker** in the applications menu, with its icon at every
+size the desktop might ask for. Nothing needs root and nothing lands outside
+your home folder: the menu entry points back at wherever `metals.py` already
+lives, so if you move the folder later, run it again from the new spot.
+
+To take it back out:
+
+```
+bash install.sh --uninstall
+```
+
+Either way the app itself is left alone.
 
 ## Using it
 

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Metals Tracker
+GenericName=Precious metals prices
+Comment=Live spot prices for gold, silver, platinum and palladium
+Exec=python3 "__APPDIR__/metals.py"
+Path=__APPDIR__
+Icon=metals-tracker
+Terminal=false
+Categories=Utility;Finance;
+Keywords=gold;silver;platinum;palladium;spot;price;bullion;metals;
+StartupNotify=true
+StartupWMClass=MetalsTracker

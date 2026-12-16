@@ -175,6 +175,11 @@ PILL_BORDER = 2       # thickness of the gold edge on the dropdowns
 
 CHEVRON = "▾"    # the small arrow on the right of each dropdown
 
+# What the desktop calls this window. The launcher's StartupWMClass has
+# to match it, or the taskbar treats the running app as a stranger and
+# shows it a blank icon of its own instead of ours.
+APP_ID = "MetalsTracker"
+
 # short symbol, full name, symbol used to ask for the price
 METALS = [
     ("Au", "Gold", "XAU"),
@@ -775,6 +780,34 @@ def open_dropdown(dropdown):
         menu.grab_release()
 
 
+def use_app_icon():
+    """Put the app's own icon on the window and in the taskbar.
+
+    Tk doesn't hold on to an image by itself: if Python throws the
+    PhotoImage away the icon goes blank, so the list is handed back to be
+    kept in a name. Missing or unreadable icons are no reason to stop, so
+    this gives up quietly and you get Tk's plain default instead.
+    """
+    pictures = []
+    try:
+        beside_the_script = os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        return pictures      # no script on disk to look beside
+    for size in (128, 64, 48, 32):
+        path = os.path.join(beside_the_script, "icons",
+                            f"metals-tracker-{size}.png")
+        try:
+            pictures.append(tk.PhotoImage(file=path))
+        except Exception:
+            pass
+    if pictures:
+        try:
+            window.iconphoto(True, *pictures)
+        except Exception:
+            pass
+    return pictures
+
+
 def make_dropdown(variable, choices):
     """A flat dropdown. Tkinter's own OptionMenu still looks like 1995."""
     width = max(len(str(choice)) for choice in choices) + 3  # room for the chevron
@@ -796,12 +829,15 @@ def make_dropdown(variable, choices):
 # ---- Build the window ----
 settings = load_settings()
 
-window = tk.Tk()
+window = tk.Tk(className=APP_ID)
 window.title("Precious Metals Prices")
 window.geometry("%dx%d" % (WINDOW_WIDTH, WINDOW_HEIGHT))
 # The smallest the window may be made: in proportion to the screen, so it
 # can always be shrunk far enough to fit on it.
 window.minsize(scaled(520), scaled(760))
+
+# Kept in a name on purpose: drop the images and the icon goes blank.
+app_icon = use_app_icon()
 
 ui_font = choose_fonts()   # needs the window to exist before it can ask
 
